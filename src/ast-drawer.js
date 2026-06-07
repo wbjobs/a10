@@ -1,6 +1,8 @@
 class ASTDrawer {
   constructor() {
     this.operators = ['+', '-', '*', '/', '^', '%'];
+    this.horizontalGap = 2;
+    this.verticalGap = 1;
   }
 
   buildAST(operations) {
@@ -107,6 +109,63 @@ class ASTDrawer {
     return maxLen;
   }
 
+  _calculateSubtreeWidth(node, cellWidth) {
+    if (!node || !node.children || node.children.length === 0) {
+      return cellWidth;
+    }
+    
+    let totalWidth = 0;
+    for (let i = 0; i < node.children.length; i++) {
+      if (i > 0) totalWidth += this.horizontalGap;
+      totalWidth += this._calculateSubtreeWidth(node.children[i], cellWidth);
+    }
+    
+    return Math.max(cellWidth, totalWidth);
+  }
+
+  _layoutTree(node, cellWidth, leftBound = 0) {
+    if (!node) return null;
+    
+    const nodeWidth = cellWidth;
+    const hasChildren = node.children && node.children.length > 0;
+    
+    if (!hasChildren) {
+      return {
+        node,
+        x: leftBound + Math.floor(nodeWidth / 2),
+        width: nodeWidth,
+        leftBound,
+        rightBound: leftBound + nodeWidth,
+        children: []
+      };
+    }
+    
+    const childLayouts = [];
+    let currentX = leftBound;
+    
+    for (let i = 0; i < node.children.length; i++) {
+      if (i > 0) {
+        currentX += this.horizontalGap;
+      }
+      
+      const childLayout = this._layoutTree(node.children[i], cellWidth, currentX);
+      childLayouts.push(childLayout);
+      currentX = childLayout.rightBound;
+    }
+    
+    const totalWidth = currentX - leftBound;
+    const centerX = leftBound + Math.floor(totalWidth / 2);
+    
+    return {
+      node,
+      x: centerX,
+      width: totalWidth,
+      leftBound,
+      rightBound: currentX,
+      children: childLayouts
+    };
+  }
+
   draw(operations, width = 80, height = 24) {
     const ast = this.buildAST(operations);
     if (!ast) {
@@ -117,75 +176,95 @@ class ASTDrawer {
     const maxLabelLen = this.getMaxLabelLength(ast);
     const cellWidth = Math.max(maxLabelLen + 2, 4);
     
+    const layout = this._layoutTree(ast, cellWidth);
+    const totalWidth = layout.width;
+    
+    if (totalWidth > width) {
+      return this._drawCompact(operations, height);
+    }
+    
+    const offset = Math.floor((width - totalWidth) / 2);
+    
     const lines = [];
-    this._drawNode(ast, 0, width, 0, lines, cellWidth);
+    this._drawLayout(layout, offset, 0, lines, cellWidth, width);
     
     return lines.slice(0, height);
   }
 
-  _drawNode(node, left, right, depth, lines, cellWidth) {
-    if (!node) return;
+  _drawLayout(layout, offset, depth, lines, cellWidth, maxWidth) {
+    if (!layout) return;
     
-    if (!lines[depth * 2]) {
-      lines[depth * 2] = '';
+    const nodeLine = depth * 2;
+    const connectorLine = depth * 2 + 1;
+    
+    if (!lines[nodeLine]) {
+      lines[nodeLine] = '';
     }
-    if (!lines[depth * 2 + 1]) {
-      lines[depth * 2 + 1] = '';
+    if (!lines[connectorLine]) {
+      lines[connectorLine] = '';
     }
     
-    const center = Math.floor((left + right) / 2);
-    const label = node.label;
+    const x = layout.x + offset;
+    const label = layout.node.label;
     const paddedLabel = this._padCenter(label, cellWidth);
-    const labelStart = center - Math.floor(cellWidth / 2);
+    const labelStart = x - Math.floor(cellWidth / 2);
     
-    while (lines[depth * 2].length < labelStart) {
-      lines[depth * 2] += ' ';
-    }
-    lines[depth * 2] = lines[depth * 2].substring(0, labelStart) + paddedLabel + lines[depth * 2].substring(labelStart + cellWidth);
+    lines[nodeLine] = this._writeString(lines[nodeLine], labelStart, paddedLabel, maxWidth);
     
-    if (node.children && node.children.length > 0) {
-      const childCount = node.children.length;
-      const segmentWidth = Math.floor((right - left) / childCount);
+    if (layout.children && layout.children.length > 0) {
+      const childCount = layout.children.length;
       
       for (let i = 0; i < childCount; i++) {
-        const childLeft = left + i * segmentWidth;
-        const childRight = left + (i + 1) * segmentWidth;
-        const childCenter = Math.floor((childLeft + childRight) / 2);
+        const child = layout.children[i];
+        const childX = child.x + offset;
         
-        const connectorLine = depth * 2 + 1;
-        if (!lines[connectorLine]) {
-          lines[connectorLine] = '';
-        }
-        
-        const startCol = Math.min(center, childCenter);
-        const endCol = Math.max(center, childCenter);
-        
-        while (lines[connectorLine].length <= endCol) {
-          lines[connectorLine] += ' ';
-        }
+        const startCol = Math.min(x, childX);
+        const endCol = Math.max(x, childX);
         
         if (childCount > 1) {
-          if (i === 0) {
-            lines[connectorLine] = this._setCharAt(lines[connectorLine], center, '┬');
-          }
-          lines[connectorLine] = this._setCharAt(lines[connectorLine], childCenter, '┴');
+          lines[connectorLine] = this._writeChar(lines[connectorLine], x, '┬', maxWidth);
           
           for (let col = startCol + 1; col < endCol; col++) {
-            lines[connectorLine] = this._setCharAt(lines[connectorLine], col, '─');
+            lines[connectorLine] = this._writeChar(lines[connectorLine], col, '─', maxWidth);
           }
           
-          if (childCenter < center) {
-            lines[connectorLine] = this._setCharAt(lines[connectorLine], childCenter, '┌');
-          } else if (childCenter > center) {
-            lines[connectorLine] = this._setCharAt(lines[connectorLine], childCenter, '┐');
+          if (childX < x) {
+            lines[connectorLine] = this._writeChar(lines[connectorLine], childX, '┌', maxWidth);
+          } else if (childX > x) {
+            lines[connectorLine] = this._writeChar(lines[connectorLine], childX, '┐', maxWidth);
           }
+          
+          lines[connectorLine] = this._writeChar(lines[connectorLine], childX, '┴', maxWidth);
         } else {
-          lines[connectorLine] = this._setCharAt(lines[connectorLine], center, '│');
+          lines[connectorLine] = this._writeChar(lines[connectorLine], x, '│', maxWidth);
         }
         
-        this._drawNode(node.children[i], childLeft, childRight, depth + 1, lines, cellWidth);
+        this._drawLayout(child, offset, depth + 1, lines, cellWidth, maxWidth);
       }
     }
+  }
+
+  _writeString(line, pos, str, maxWidth) {
+    if (pos < 0 || pos >= maxWidth) return line;
+    
+    while (line.length <= pos) {
+      line += ' ';
+    }
+    
+    const endPos = Math.min(pos + str.length, maxWidth);
+    const actualStr = str.substring(0, endPos - pos);
+    
+    return line.substring(0, pos) + actualStr + line.substring(endPos);
+  }
+
+  _writeChar(line, pos, char, maxWidth) {
+    if (pos < 0 || pos >= maxWidth) return line;
+    
+    while (line.length <= pos) {
+      line += ' ';
+    }
+    
+    return line.substring(0, pos) + char + line.substring(pos + 1);
   }
 
   _padCenter(str, width) {
@@ -210,11 +289,16 @@ class ASTDrawer {
     if (!ast) return ['(空)'];
     
     const lines = [];
-    this._drawCompact(ast, 0, '', true, lines);
+    this._drawCompactTree(ast, 0, '', true, lines);
     return lines;
   }
 
-  _drawCompact(node, depth, prefix, isLast, lines) {
+  _drawCompact(operations, height) {
+    const lines = this.drawCompact(operations);
+    return lines.slice(0, height);
+  }
+
+  _drawCompactTree(node, depth, prefix, isLast, lines) {
     if (!node) return;
     
     const connector = isLast ? '└── ' : '├── ';
@@ -224,7 +308,7 @@ class ASTDrawer {
     if (node.children && node.children.length > 0) {
       const newPrefix = prefix + (isLast ? '    ' : '│   ');
       for (let i = 0; i < node.children.length; i++) {
-        this._drawCompact(node.children[i], depth + 1, newPrefix, i === node.children.length - 1, lines);
+        this._drawCompactTree(node.children[i], depth + 1, newPrefix, i === node.children.length - 1, lines);
       }
     }
   }
@@ -233,6 +317,10 @@ class ASTDrawer {
     if (typeof num !== 'number') return String(num);
     if (Number.isInteger(num)) return num.toString();
     return num.toFixed(6).replace(/\.?0+$/, '');
+  }
+
+  drawDeepTree(operations, width = 120, height = 40) {
+    return this.draw(operations, width, height);
   }
 }
 

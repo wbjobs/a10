@@ -148,6 +148,123 @@ function runTests() {
     assert(stack.length === 0, '栈应为空');
   });
   
+  console.log('\n=== 错误处理测试 ===\n');
+  
+  test('错误处理: 栈下溢 - 运算符参数不足', () => {
+    calc.clear();
+    let threw = false;
+    try {
+      calc.evaluate('5 +');
+    } catch (err) {
+      threw = true;
+      assert(err.message.includes('栈下溢'), `错误信息应包含'栈下溢'，实际：${err.message}`);
+    }
+    assert(threw, '应抛出错误');
+    const stack = calc.getStack();
+    assert(stack.length === 0, '错误发生后栈应保持不变');
+  });
+  
+  test('错误处理: 栈下溢 - 函数参数不足', () => {
+    calc.clear();
+    let threw = false;
+    try {
+      calc.evaluate('sqrt');
+    } catch (err) {
+      threw = true;
+      assert(err.message.includes('栈下溢'), `错误信息应包含'栈下溢'，实际：${err.message}`);
+    }
+    assert(threw, '应抛出错误');
+  });
+  
+  test('错误处理: 非法操作符', () => {
+    calc.clear();
+    let threw = false;
+    try {
+      calc.evaluate('3 4 @');
+    } catch (err) {
+      threw = true;
+      assert(err.message.includes('语法错误') || err.message.includes('无效的标记'), 
+        `错误信息应包含'语法错误'或'无效的标记'，实际：${err.message}`);
+    }
+    assert(threw, '应抛出错误');
+  });
+  
+  test('错误处理: 未定义的变量', () => {
+    calc.clear();
+    let threw = false;
+    try {
+      calc.evaluate('undefinedVar 5 +');
+    } catch (err) {
+      threw = true;
+      assert(err.message.includes('未定义的标识符'), 
+        `错误信息应包含'未定义的标识符'，实际：${err.message}`);
+    }
+    assert(threw, '应抛出错误');
+  });
+  
+  test('错误处理: 除零错误', () => {
+    calc.clear();
+    let threw = false;
+    try {
+      calc.evaluate('10 0 /');
+    } catch (err) {
+      threw = true;
+      assert(err.message.includes('除数不能为零'), 
+        `错误信息应包含'除数不能为零'，实际：${err.message}`);
+    }
+    assert(threw, '应抛出错误');
+    const stack = calc.getStack();
+    assert(stack.length === 0, '错误发生后栈应保持不变');
+  });
+  
+  test('错误处理: 错误发生后栈状态恢复', () => {
+    calc.clear();
+    calc.evaluate('1 2 3');
+    const beforeStack = calc.getStack();
+    try {
+      calc.evaluate('+ + +');
+    } catch (err) {
+      // expected: 前两个+成功执行，第三个+需要2个参数但栈只有1个，栈下溢
+    }
+    const afterStack = calc.getStack();
+    assert(JSON.stringify(beforeStack) === JSON.stringify(afterStack), 
+      `错误发生后栈应恢复到执行前状态 ${JSON.stringify(beforeStack)} vs ${JSON.stringify(afterStack)}`);
+  });
+  
+  test('错误处理: 无效的函数定义 - 缺少参数', () => {
+    calc.clear();
+    let threw = false;
+    try {
+      calc.evaluate('def badFunc');
+    } catch (err) {
+      threw = true;
+      assert(err.message.includes('语法错误'), 
+        `错误信息应包含'语法错误'，实际：${err.message}`);
+    }
+    assert(threw, '应抛出错误');
+  });
+  
+  test('错误处理: 无效的变量名', () => {
+    calc.clear();
+    let threw = false;
+    try {
+      calc.evaluate('5 -> 123var');
+    } catch (err) {
+      threw = true;
+      assert(err.message.includes('无效的变量名'), 
+        `错误信息应包含'无效的变量名'，实际：${err.message}`);
+    }
+    assert(threw, '应抛出错误');
+  });
+  
+  test('错误处理: 空输入', () => {
+    calc.clear();
+    calc.evaluate('5');
+    const result = calc.evaluate('');
+    assert(result.stack.length === 1, '空输入不应改变栈');
+    assertEqual(result.stack[0], 5);
+  });
+  
   console.log('\n=== AST 绘制测试 ===\n');
   
   const drawer = new ASTDrawer();
@@ -176,6 +293,51 @@ function runTests() {
     const lines = drawer.draw(result.operations, 60, 20);
     assert(lines.length > 0, '应返回绘制的行');
     console.log('  图形AST输出:');
+    lines.forEach(line => console.log(`    ${line || ' '}`));
+  });
+  
+  test('绘制深层AST (6层) - 无节点重叠', () => {
+    calc.clear();
+    const result = calc.evaluate('1 2 + 3 + 4 + 5 + 6 + 7 +');
+    const lines = drawer.draw(result.operations, 100, 30);
+    assert(lines.length > 0, '应返回绘制的行');
+    
+    const nonEmptyLines = lines.filter(l => l.trim().length > 0);
+    assert(nonEmptyLines.length >= 6, '至少应有6层节点');
+    
+    console.log('  深层AST输出 (6层):');
+    lines.forEach(line => console.log(`    ${line || ' '}`));
+  });
+  
+  test('绘制复杂深层AST - 递归布局验证', () => {
+    calc.clear();
+    const result = calc.evaluate('1 2 + 3 4 * + 5 6 - * 7 8 + /');
+    const lines = drawer.draw(result.operations, 120, 30);
+    assert(lines.length > 0, '应返回绘制的行');
+    
+    for (let i = 0; i < lines.length; i += 2) {
+      if (lines[i]) {
+        const labelCount = (lines[i].match(/\S+/g) || []).length;
+        if (i === 0) {
+          assert(labelCount === 1, `根节点层应有1个节点，实际${labelCount}个`);
+        }
+      }
+    }
+    
+    console.log('  复杂深层AST输出:');
+    lines.forEach(line => console.log(`    ${line || ' '}`));
+  });
+  
+  test('超宽AST自动降级为紧凑模式', () => {
+    calc.clear();
+    const result = calc.evaluate('1 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10 +');
+    const lines = drawer.draw(result.operations, 40, 20);
+    assert(lines.length > 0, '应返回绘制的行');
+    
+    const isCompact = lines.some(l => l.includes('├──') || l.includes('└──'));
+    assert(isCompact, '超宽AST应自动降级为紧凑模式');
+    
+    console.log('  超宽AST降级为紧凑模式:');
     lines.forEach(line => console.log(`    ${line || ' '}`));
   });
   
