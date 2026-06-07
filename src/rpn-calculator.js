@@ -5,6 +5,9 @@ class RPNCalculator {
     this.stack = [];
     this.variables = {};
     this.functions = {};
+    this.macros = {};
+    this.isRecording = false;
+    this.recordedCommands = [];
     this.sciFunctions = {
       'sin': Math.sin,
       'cos': Math.cos,
@@ -26,6 +29,7 @@ class RPNCalculator {
       'e': () => Math.E
     };
     this.validOperators = ['+', '-', '*', '/', '^', '%'];
+    this.specialCommands = ['record', 'stop', 'play', 'savemacro', 'macro', 'listmacros', 'delmacro', 'diff', 'clear', 'cls', 'vars', 'hist', 'help'];
   }
 
   parse(input) {
@@ -34,6 +38,79 @@ class RPNCalculator {
   }
 
   _validateTokens(tokens) {
+    if (tokens.length === 0) return;
+    
+    const firstToken = tokens[0];
+    
+    if (firstToken === 'record') {
+      if (tokens.length > 1) {
+        throw new Error(`语法错误: 'record' 不需要参数`);
+      }
+      return;
+    }
+    
+    if (firstToken === 'stop') {
+      if (tokens.length > 1) {
+        throw new Error(`语法错误: 'stop' 不需要参数`);
+      }
+      return;
+    }
+    
+    if (firstToken === 'play') {
+      return;
+    }
+    
+    if (firstToken === 'savemacro') {
+      if (tokens.length !== 2) {
+        throw new Error(`语法错误: 'savemacro' 需要宏名参数`);
+      }
+      if (!this._isValidIdentifier(tokens[1])) {
+        throw new Error(`语法错误: 无效的宏名 '${tokens[1]}'`);
+      }
+      return;
+    }
+    
+    if (firstToken === 'macro') {
+      if (tokens.length !== 2) {
+        throw new Error(`语法错误: 'macro' 需要宏名参数`);
+      }
+      if (!this.macros.hasOwnProperty(tokens[1]) && !this._isValidIdentifier(tokens[1])) {
+        throw new Error(`语法错误: 无效的宏名 '${tokens[1]}'`);
+      }
+      return;
+    }
+    
+    if (firstToken === 'listmacros') {
+      if (tokens.length > 1) {
+        throw new Error(`语法错误: 'listmacros' 不需要参数`);
+      }
+      return;
+    }
+    
+    if (firstToken === 'delmacro') {
+      if (tokens.length !== 2) {
+        throw new Error(`语法错误: 'delmacro' 需要宏名参数`);
+      }
+      return;
+    }
+    
+    if (firstToken === 'diff') {
+      if (tokens.length < 3) {
+        throw new Error(`语法错误: 'diff' 需要变量名和表达式，例如: diff x sin(x)`);
+      }
+      if (!this._isValidIdentifier(tokens[1])) {
+        throw new Error(`语法错误: 无效的变量名 '${tokens[1]}'`);
+      }
+      return;
+    }
+    
+    if (['clear', 'cls', 'vars', 'hist', 'help'].includes(firstToken)) {
+      if (tokens.length > 1) {
+        throw new Error(`语法错误: '${firstToken}' 不需要参数`);
+      }
+      return;
+    }
+    
     for (let i = 0; i < tokens.length; i++) {
       const token = tokens[i];
       
@@ -72,6 +149,7 @@ class RPNCalculator {
         continue;
       }
       
+      if (this.macros.hasOwnProperty(token)) continue;
       if (this.variables.hasOwnProperty(token)) continue;
       if (this.sciFunctions.hasOwnProperty(token)) continue;
       if (this.functions.hasOwnProperty(token)) continue;
@@ -105,6 +183,108 @@ class RPNCalculator {
     }
     
     this._validateTokens(tokens);
+    
+    const firstToken = tokens[0];
+    
+    if (firstToken === 'record') {
+      this.startRecording();
+      return { 
+        operations: [{ type: 'record', status: 'started' }], 
+        stack: [...this.stack],
+        special: { type: 'record', data: { status: 'recording' } }
+      };
+    }
+    
+    if (firstToken === 'stop') {
+      const result = this.stopRecording();
+      return { 
+        operations: [{ type: 'stop', status: 'stopped', commandCount: result.commandCount }], 
+        stack: [...this.stack],
+        special: { type: 'stop', data: result }
+      };
+    }
+    
+    if (firstToken === 'play') {
+      const macroName = tokens[1];
+      let result;
+      if (macroName) {
+        result = this.playMacro(macroName);
+      } else {
+        result = this.playRecorded();
+      }
+      return {
+        operations: result.operations,
+        stack: result.stack,
+        special: { type: 'play', data: result }
+      };
+    }
+    
+    if (firstToken === 'savemacro') {
+      const name = tokens[1];
+      const result = this.saveMacro(name);
+      return {
+        operations: [{ type: 'savemacro', name, commandCount: result.commandCount }],
+        stack: [...this.stack],
+        special: { type: 'savemacro', data: result }
+      };
+    }
+    
+    if (firstToken === 'macro') {
+      const name = tokens[1];
+      const result = this.playMacro(name);
+      return {
+        operations: result.operations,
+        stack: result.stack,
+        special: { type: 'macro', data: result }
+      };
+    }
+    
+    if (firstToken === 'listmacros') {
+      const result = this.listMacros();
+      return {
+        operations: [{ type: 'listmacros', count: result.length }],
+        stack: [...this.stack],
+        special: { type: 'listmacros', data: result }
+      };
+    }
+    
+    if (firstToken === 'delmacro') {
+      const name = tokens[1];
+      const result = this.deleteMacro(name);
+      return {
+        operations: [{ type: 'delmacro', name }],
+        stack: [...this.stack],
+        special: { type: 'delmacro', data: result }
+      };
+    }
+    
+    if (firstToken === 'diff') {
+      const variable = tokens[1];
+      const expression = tokens.slice(2).join(' ');
+      const result = this.differentiate(variable, expression);
+      return {
+        operations: [{ type: 'diff', variable, expression, result: result.derivative }],
+        stack: [...this.stack],
+        special: { type: 'diff', data: result }
+      };
+    }
+    
+    if (firstToken === 'clear') {
+      this.clear();
+      return {
+        operations: [{ type: 'clear' }],
+        stack: [],
+        special: { type: 'clear', data: { cleared: true } }
+      };
+    }
+    
+    if (['cls', 'vars', 'hist', 'help'].includes(firstToken)) {
+      return {
+        operations: [{ type: firstToken }],
+        stack: [...this.stack],
+        special: { type: firstToken, data: {} }
+      };
+    }
     
     const operations = [];
     const savedStack = [...this.stack];
@@ -164,6 +344,23 @@ class RPNCalculator {
             this.stack.push(result);
             operations.push({ type: 'function', name: token, args, result });
           }
+          continue;
+        }
+        
+        if (this.macros.hasOwnProperty(token) && i === 0 && tokens.length === 1) {
+          const result = this.playMacro(token);
+          this.recordCommand(input);
+          return {
+            operations: result.operations,
+            stack: [...this.stack],
+            special: { type: 'macro', data: result }
+          };
+        }
+        
+        if (this.macros.hasOwnProperty(token)) {
+          const result = this.playMacro(token);
+          operations.push(...result.operations);
+          operations.push({ type: 'macro', name: token, result: result.lastResult });
           continue;
         }
         
@@ -264,6 +461,8 @@ class RPNCalculator {
       throw err;
     }
     
+    this.recordCommand(input);
+    
     return { operations, stack: [...this.stack] };
   }
 
@@ -314,6 +513,147 @@ class RPNCalculator {
 
   getFunctions() {
     return { ...this.functions };
+  }
+
+  getMacros() {
+    return { ...this.macros };
+  }
+
+  startRecording() {
+    if (this.isRecording) {
+      throw new Error('已经在录制中');
+    }
+    this.isRecording = true;
+    this.recordedCommands = [];
+    return { status: 'recording' };
+  }
+
+  stopRecording() {
+    if (!this.isRecording) {
+      throw new Error('当前没有正在录制的宏');
+    }
+    this.isRecording = false;
+    const commands = [...this.recordedCommands];
+    return { status: 'stopped', commandCount: commands.length, commands };
+  }
+
+  saveMacro(name) {
+    if (!this._isValidIdentifier(name)) {
+      throw new Error(`无效的宏名 '${name}'`);
+    }
+    if (this.recordedCommands.length === 0) {
+      throw new Error('没有录制的命令可保存');
+    }
+    this.macros[name] = [...this.recordedCommands];
+    return { name, commandCount: this.recordedCommands.length };
+  }
+
+  playMacro(name) {
+    if (!this.macros.hasOwnProperty(name)) {
+      throw new Error(`宏 '${name}' 不存在`);
+    }
+    const macro = this.macros[name];
+    const allOperations = [];
+    let lastResult = null;
+    
+    for (const cmd of macro) {
+      const result = this.evaluate(cmd);
+      allOperations.push(...result.operations);
+      if (result.stack.length > 0) {
+        lastResult = result.stack[result.stack.length - 1];
+      }
+    }
+    
+    return { operations: allOperations, stack: [...this.stack], lastResult, macroName: name };
+  }
+
+  playRecorded() {
+    if (this.recordedCommands.length === 0) {
+      throw new Error('没有录制的命令可播放');
+    }
+    const allOperations = [];
+    for (const cmd of this.recordedCommands) {
+      const result = this.evaluate(cmd);
+      allOperations.push(...result.operations);
+    }
+    return { operations: allOperations, stack: [...this.stack] };
+  }
+
+  deleteMacro(name) {
+    if (!this.macros.hasOwnProperty(name)) {
+      throw new Error(`宏 '${name}' 不存在`);
+    }
+    delete this.macros[name];
+    return { name, deleted: true };
+  }
+
+  listMacros() {
+    const macroList = [];
+    for (const [name, commands] of Object.entries(this.macros)) {
+      macroList.push({
+        name,
+        commandCount: commands.length,
+        commands: [...commands]
+      });
+    }
+    return macroList;
+  }
+
+  recordCommand(command) {
+    if (this.isRecording && command && !this.specialCommands.includes(command.split(/\s+/)[0])) {
+      this.recordedCommands.push(command);
+    }
+  }
+
+  differentiate(variable, expression) {
+    try {
+      const expr = math.parse(expression);
+      const derivative = math.derivative(expr, variable);
+      return {
+        variable,
+        original: expression,
+        derivative: derivative.toString(),
+        derivativeLatex: derivative.toTex()
+      };
+    } catch (err) {
+      throw new Error(`求导失败: ${err.message}`);
+    }
+  }
+
+  getTopElement() {
+    if (this.stack.length === 0) return null;
+    return this.stack[this.stack.length - 1];
+  }
+
+  getStackContext() {
+    const top = this.getTopElement();
+    const stackSize = this.stack.length;
+    
+    let type = 'empty';
+    if (top !== null) {
+      if (typeof top === 'number') {
+        if (Math.abs(top) >= 1000000) {
+          type = 'large_number';
+        } else if (top >= 0 && top <= 1) {
+          type = 'probability';
+        } else if (Number.isInteger(top)) {
+          type = 'integer';
+        } else {
+          type = 'float';
+        }
+      } else if (Array.isArray(top)) {
+        type = 'vector';
+      } else if (typeof top === 'object' && top !== null) {
+        type = 'matrix';
+      }
+    }
+    
+    return {
+      topElement: top,
+      stackSize,
+      type,
+      hasAtLeast: (n) => stackSize >= n
+    };
   }
 }
 

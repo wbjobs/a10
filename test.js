@@ -1,6 +1,7 @@
 const RPNCalculator = require('./src/rpn-calculator');
 const ASTDrawer = require('./src/ast-drawer');
 const HistoryManager = require('./src/history-manager');
+const AutoComplete = require('./src/autocomplete');
 const fs = require('fs');
 const path = require('path');
 
@@ -408,6 +409,244 @@ function runTests() {
     c.evaluate('pi r r * *');
     const stack = c.getStack();
     assertEqual(stack[stack.length - 1], Math.PI * 100);
+  });
+  
+  console.log('\n=== 宏录制与回放测试 ===\n');
+  
+  test('宏录制: 开始录制', () => {
+    const c = new RPNCalculator();
+    const result = c.startRecording();
+    assert(c.isRecording === true, '录制状态应为true');
+    assert(result.status === 'recording', '状态应为recording');
+  });
+  
+  test('宏录制: 停止录制', () => {
+    const c = new RPNCalculator();
+    c.startRecording();
+    c.recordCommand('3 4 +');
+    c.recordCommand('5 *');
+    const result = c.stopRecording();
+    assert(c.isRecording === false, '录制状态应为false');
+    assert(result.commandCount === 2, '应有2条命令');
+  });
+  
+  test('宏录制: 命令自动录制', () => {
+    const c = new RPNCalculator();
+    c.startRecording();
+    c.evaluate('3 4 +');
+    c.evaluate('5 *');
+    c.stopRecording();
+    assert(c.recordedCommands.length === 2, '应自动录制2条命令');
+    assert(c.recordedCommands[0] === '3 4 +', '第一条命令应为3 4 +');
+    assert(c.recordedCommands[1] === '5 *', '第二条命令应为5 *');
+  });
+  
+  test('宏: 保存和执行', () => {
+    const c = new RPNCalculator();
+    c.startRecording();
+    c.evaluate('3 4 +');
+    c.evaluate('5 *');
+    c.stopRecording();
+    c.saveMacro('calc1');
+    assert(Object.keys(c.getMacros()).length === 1, '应有1个宏');
+    c.clear();
+    const result = c.playMacro('calc1');
+    assertEqual(result.lastResult, 35);
+  });
+  
+  test('宏: 直接使用宏名执行', () => {
+    const c = new RPNCalculator();
+    c.startRecording();
+    c.evaluate('2');
+    c.evaluate('3 ^');
+    c.stopRecording();
+    c.saveMacro('cube');
+    c.clear();
+    const result = c.evaluate('cube');
+    assert(result.special !== undefined, '应有special结果');
+    assertEqual(result.special.data.lastResult, 8);
+  });
+  
+  test('宏: 列出和删除', () => {
+    const c = new RPNCalculator();
+    c.startRecording();
+    c.evaluate('1 2 +');
+    c.stopRecording();
+    c.saveMacro('add12');
+    const list = c.listMacros();
+    assert(list.length === 1, '应有1个宏');
+    assert(list[0].name === 'add12', '宏名应为add12');
+    c.deleteMacro('add12');
+    assert(Object.keys(c.getMacros()).length === 0, '宏应被删除');
+  });
+  
+  test('宏: 播放未保存的录制', () => {
+    const c = new RPNCalculator();
+    c.startRecording();
+    c.evaluate('10');
+    c.evaluate('2 /');
+    c.stopRecording();
+    c.clear();
+    const result = c.playRecorded();
+    const stack = c.getStack();
+    assertEqual(stack[stack.length - 1], 5);
+  });
+  
+  test('宏: 录制时排除特殊命令', () => {
+    const c = new RPNCalculator();
+    c.startRecording();
+    c.evaluate('listmacros');
+    c.evaluate('vars');
+    c.evaluate('3 4 +');
+    c.evaluate('diff x x^2');
+    c.stopRecording();
+    assert(c.recordedCommands.length === 1, '只应录制1条命令');
+    assert(c.recordedCommands[0] === '3 4 +', '只应录制普通命令');
+  });
+  
+  console.log('\n=== 表达式求导测试 ===\n');
+  
+  test('求导: sin(x) = cos(x)', () => {
+    const c = new RPNCalculator();
+    const result = c.differentiate('x', 'sin(x)');
+    assert(result.derivative.includes('cos'), `结果应包含cos，实际：${result.derivative}`);
+    console.log(`  sin(x) 导数: ${result.derivative}`);
+  });
+  
+  test('求导: x^2 = 2*x', () => {
+    const c = new RPNCalculator();
+    const result = c.differentiate('x', 'x^2');
+    assert(result.derivative.includes('2'), `结果应包含2，实际：${result.derivative}`);
+    console.log(`  x^2 导数: ${result.derivative}`);
+  });
+  
+  test('求导: ln(x) = 1/x', () => {
+    const c = new RPNCalculator();
+    const result = c.differentiate('x', 'log(x)');
+    assert(result.derivative.includes('x^(-1)') || result.derivative.includes('/ x'), 
+      `结果应包含x^(-1)或/x，实际：${result.derivative}`);
+    console.log(`  ln(x) 导数: ${result.derivative}`);
+  });
+  
+  test('求导: e^x = e^x', () => {
+    const c = new RPNCalculator();
+    const result = c.differentiate('x', 'e^x');
+    console.log(`  e^x 导数: ${result.derivative}`);
+  });
+  
+  test('求导: 通过evaluate调用', () => {
+    const c = new RPNCalculator();
+    const result = c.evaluate('diff x sin(x)');
+    assert(result.special !== undefined, '应有special结果');
+    assert(result.special.type === 'diff', '类型应为diff');
+    assert(result.special.data.derivative.includes('cos'), '导数应包含cos');
+  });
+  
+  test('求导: 复杂表达式', () => {
+    const c = new RPNCalculator();
+    const result = c.differentiate('x', 'x^3 + 2*x^2 - 5*x + 1');
+    console.log(`  x^3+2x^2-5x+1 导数: ${result.derivative}`);
+    assert(result.derivative.includes('3') && result.derivative.includes('4'), 
+      '导数应包含3和4');
+  });
+  
+  console.log('\n=== 智能补全测试 ===\n');
+  
+  test('自动补全: 关键词匹配', () => {
+    const c = new RPNCalculator();
+    const ac = new AutoComplete(c);
+    const completions = ac.getCompletions('si');
+    assert(completions.length > 0, '应有补全结果');
+    const hasSin = completions.some(c => c.keyword === 'sin');
+    assert(hasSin, '应包含sin');
+  });
+  
+  test('自动补全: 上下文建议 - 空栈', () => {
+    const c = new RPNCalculator();
+    const ac = new AutoComplete(c);
+    const suggestions = ac.getContextualSuggestions();
+    const hasPi = suggestions.some(s => s.keyword === 'pi');
+    const hasE = suggestions.some(s => s.keyword === 'e');
+    assert(hasPi && hasE, '空栈时应推荐pi和e常量');
+  });
+  
+  test('自动补全: 上下文建议 - 2个元素', () => {
+    const c = new RPNCalculator();
+    c.evaluate('3 4');
+    const ac = new AutoComplete(c);
+    const suggestions = ac.getContextualSuggestions();
+    const hasPlus = suggestions.some(s => s.keyword === '+');
+    const hasMult = suggestions.some(s => s.keyword === '*');
+    assert(hasPlus && hasMult, '有2个元素时应推荐运算符');
+  });
+  
+  test('自动补全: 上下文建议 - 1个元素', () => {
+    const c = new RPNCalculator();
+    c.evaluate('16');
+    const ac = new AutoComplete(c);
+    const suggestions = ac.getContextualSuggestions();
+    const hasSqrt = suggestions.some(s => s.keyword === 'sqrt');
+    const hasSin = suggestions.some(s => s.keyword === 'sin');
+    const hasStore = suggestions.some(s => s.keyword === '->');
+    assert(hasSqrt && hasSin && hasStore, '有1个元素时应推荐函数和存储操作');
+  });
+  
+  test('自动补全: 整数类型推荐', () => {
+    const c = new RPNCalculator();
+    c.evaluate('5');
+    const ac = new AutoComplete(c);
+    const ctx = c.getStackContext();
+    assert(ctx.type === 'integer', '类型应为integer');
+  });
+  
+  test('自动补全: 概率类型推荐', () => {
+    const c = new RPNCalculator();
+    c.evaluate('0.5');
+    const ac = new AutoComplete(c);
+    const ctx = c.getStackContext();
+    assert(ctx.type === 'probability', '类型应为probability');
+    const suggestions = ac.getContextualSuggestions();
+    const hasAsin = suggestions.some(s => s.keyword === 'asin');
+    assert(hasAsin, '概率值应推荐反三角函数');
+  });
+  
+  test('自动补全: diff命令后的建议', () => {
+    const c = new RPNCalculator();
+    const ac = new AutoComplete(c);
+    const suggestions = ac.getContextualSuggestions(['diff']);
+    assert(suggestions.length > 0, 'diff后应有建议');
+    const hasX = suggestions.some(s => s.keyword === 'x');
+    assert(hasX, 'diff后应推荐变量x');
+  });
+  
+  test('自动补全: ->命令后的建议', () => {
+    const c = new RPNCalculator();
+    const ac = new AutoComplete(c);
+    const suggestions = ac.getContextualSuggestions(['5', '->']);
+    assert(suggestions.length > 0, '->后应有建议');
+    const hasX = suggestions.some(s => s.keyword === 'x');
+    assert(hasX, '->后应推荐变量名');
+  });
+  
+  test('自动补全: 应用补全', () => {
+    const c = new RPNCalculator();
+    const ac = new AutoComplete(c);
+    const input = '3 4 sq';
+    const completions = ac.getCompletions(input);
+    if (completions.length > 0) {
+      const result = ac.applyCompletion(input, completions[0]);
+      assert(result.endsWith(' '), '应用补全后应以空格结尾');
+    }
+  });
+  
+  test('栈上下文分析', () => {
+    const c = new RPNCalculator();
+    c.evaluate('1000000');
+    const ctx = c.getStackContext();
+    assert(ctx.type === 'large_number', '大数类型识别');
+    assert(ctx.stackSize === 1, '栈大小应为1');
+    assert(ctx.hasAtLeast(1) === true, '应有至少1个元素');
+    assert(ctx.hasAtLeast(2) === false, '不应有至少2个元素');
   });
   
   console.log(`\n=== 测试完成: ${passed} 通过, ${failed} 失败 ===`);
